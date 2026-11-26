@@ -15,17 +15,19 @@ from PyQt6.QtCore import Qt
 import i18n
 from i18n import t
 from styles import COLORS
-from ui_dashboard import DashboardPage
-from ui_robots    import RobotsPage
-from ui_records   import RecordsPage
-from ui_inventory import InventoryPage
+from ui_dashboard   import DashboardPage
+from ui_robots      import RobotsPage
+from ui_records     import RecordsPage
+from ui_inventory   import InventoryPage
+from ui_problematic import ProblematicPage
 
 
 NAV_ITEMS = [
-    ("nav_dashboard", "🏠"),
-    ("nav_robots",    "🤖"),
-    ("nav_records",   "📋"),
-    ("nav_inventory", "📦"),
+    ("nav_dashboard",   "🏠"),
+    ("nav_robots",      "🤖"),
+    ("nav_records",     "📋"),
+    ("nav_inventory",   "📦"),
+    ("nav_problematic", "⚠️"),
 ]
 
 
@@ -60,10 +62,10 @@ class MainWindow(QMainWindow):
         # Logo
         logo = QLabel("🐝  BeePower")
         logo.setObjectName("logo_label")
-        ver  = QLabel("Stok Takip Sistemi v1.0")
-        ver.setObjectName("version_label")
+        self._ver_lbl = QLabel(t("app_subtitle"))
+        self._ver_lbl.setObjectName("version_label")
         sidebar_layout.addWidget(logo)
-        sidebar_layout.addWidget(ver)
+        sidebar_layout.addWidget(self._ver_lbl)
 
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.HLine)
@@ -96,14 +98,14 @@ class MainWindow(QMainWindow):
         lang_widget = QWidget()
         lang_layout = QHBoxLayout(lang_widget)
         lang_layout.setContentsMargins(12, 8, 12, 8)
-        lang_lbl = QLabel(t("language") + ":")
-        lang_lbl.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px;")
+        self._lang_lbl = QLabel(t("language") + ":")
+        self._lang_lbl.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 11px;")
         self._lang_combo = QComboBox()
         self._lang_combo.addItem("🇹🇷 TR", "tr")
         self._lang_combo.addItem("🇬🇧 EN", "en")
         self._lang_combo.currentIndexChanged.connect(self._change_language)
         self._lang_combo.setFixedHeight(28)
-        lang_layout.addWidget(lang_lbl)
+        lang_layout.addWidget(self._lang_lbl)
         lang_layout.addWidget(self._lang_combo)
         sidebar_layout.addWidget(lang_widget)
 
@@ -114,20 +116,27 @@ class MainWindow(QMainWindow):
         self._stack = QStackedWidget()
         self._stack.setObjectName("content_area")
 
-        self._page_dashboard = DashboardPage()
-        self._page_robots    = RobotsPage()
-        self._page_records   = RecordsPage()
-        self._page_inventory = InventoryPage()
+        self._page_dashboard   = DashboardPage()
+        self._page_robots      = RobotsPage()
+        self._page_records     = RecordsPage()
+        self._page_inventory   = InventoryPage()
+        self._page_problematic = ProblematicPage()
 
         # Cross-page refresh wiring
         self._page_robots.robots_changed.connect(self._page_records.refresh)
         self._page_robots.robots_changed.connect(self._page_dashboard.refresh)
-        self._page_inventory.refresh  # inventory changes trigger nothing extra yet
+        self._page_records.records_changed.connect(self._page_inventory.refresh)
+        self._page_records.records_changed.connect(self._page_dashboard.refresh)
+        self._page_records.records_changed.connect(self._page_problematic.refresh)
+        self._page_inventory.inventory_changed.connect(self._page_records.refresh)
+        self._page_inventory.inventory_changed.connect(self._page_dashboard.refresh)
+        self._page_inventory.inventory_changed.connect(self._page_problematic.refresh)
 
         self._stack.addWidget(self._page_dashboard)
         self._stack.addWidget(self._page_robots)
         self._stack.addWidget(self._page_records)
         self._stack.addWidget(self._page_inventory)
+        self._stack.addWidget(self._page_problematic)
 
         self._root_layout.addWidget(self._stack, 1)
 
@@ -146,6 +155,7 @@ class MainWindow(QMainWindow):
             self._page_robots,
             self._page_records,
             self._page_inventory,
+            self._page_problematic,
         ]
         if hasattr(pages[index], "refresh"):
             pages[index].refresh()
@@ -157,12 +167,18 @@ class MainWindow(QMainWindow):
         self._retranslate()
 
     def _retranslate(self):
-        """Update all visible text after language change (lightweight re-render)."""
+        """Update all visible text after language change."""
         self.setWindowTitle(t("app_title"))
+        self._ver_lbl.setText(t("app_subtitle"))
+        self._lang_lbl.setText(t("language") + ":")
         for idx, (key, icon) in enumerate(NAV_ITEMS):
             self._nav_buttons[idx].setText(f"  {icon}   {t(key)}")
-        # Rebuild pages (simplest approach for now)
-        self._page_records.refresh()
-        self._page_inventory.refresh()
-        self._page_robots.refresh()
-        self._page_dashboard.refresh()
+        for page in (
+            self._page_dashboard,
+            self._page_robots,
+            self._page_records,
+            self._page_inventory,
+            self._page_problematic,
+        ):
+            page.retranslate()
+            page.refresh()

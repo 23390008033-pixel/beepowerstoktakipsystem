@@ -224,6 +224,14 @@ QPushButton#btn_warning:hover {{
     background-color: {COLORS['orange_dark']};
 }}
 
+QPushButton[table_action="true"] {{
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    min-height: 24px;
+    border-radius: 5px;
+}}
+
 /* ─── Line edits & combos ─────────────────────────────────────── */
 QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QDateEdit {{
     background-color: {COLORS['bg_input']};

@@ -54,9 +54,9 @@ class DashboardPage(QWidget):
         layout.setSpacing(20)
 
         # ── Header ──────────────────────────────────────────────
-        title = QLabel(t("dash_title"))
-        title.setObjectName("page_title")
-        layout.addWidget(title)
+        self._title_lbl = QLabel(t("dash_title"))
+        self._title_lbl.setObjectName("page_title")
+        layout.addWidget(self._title_lbl)
 
         # ── Stat cards ───────────────────────────────────────────
         grid = QGridLayout()
@@ -79,9 +79,9 @@ class DashboardPage(QWidget):
         layout.addLayout(grid)
 
         # ── Recent records table ─────────────────────────────────
-        recent_lbl = QLabel(t("dash_recent"))
-        recent_lbl.setStyleSheet(f"font-size: 15px; font-weight: 600; color: {COLORS['text_primary']};")
-        layout.addWidget(recent_lbl)
+        self._recent_lbl = QLabel(t("dash_recent"))
+        self._recent_lbl.setStyleSheet(f"font-size: 15px; font-weight: 600; color: {COLORS['text_primary']};")
+        layout.addWidget(self._recent_lbl)
 
         self.recent_table = QTableWidget()
         self.recent_table.setAlternatingRowColors(True)
@@ -101,6 +101,20 @@ class DashboardPage(QWidget):
         layout.addWidget(self.recent_table)
 
         layout.addStretch()
+
+    def retranslate(self):
+        self._title_lbl.setText(t("dash_title"))
+        self.card_robots.update_label(t("dash_total_robots"))
+        self.card_records.update_label(t("dash_total_records"))
+        self.card_modules.update_label(t("dash_total_modules"))
+        self.card_available.update_label(t("dash_available"))
+        self.card_faulty.update_label(t("dash_faulty"))
+        self.card_unusable.update_label(t("dash_unusable"))
+        self._recent_lbl.setText(t("dash_recent"))
+        self.recent_table.setHorizontalHeaderLabels([
+            t("record_date"), t("record_robot"), t("record_module_cat"),
+            t("record_reason"), t("record_solution"), t("record_status"),
+        ])
 
     def refresh(self):
         stats = db.get_dashboard_stats()

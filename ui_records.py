@@ -8,9 +8,9 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QTableWidget, QTableWidgetItem, QHeaderView, QLineEdit,
     QDialog, QFormLayout, QTextEdit, QMessageBox, QComboBox,
-    QSpinBox, QDoubleSpinBox, QDateEdit, QFrame, QCompleter,
+    QSpinBox, QDateEdit, QFrame, QCompleter,
 )
-from PyQt6.QtCore import Qt, QDate
+from PyQt6.QtCore import Qt, QDate, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 
 import database as db
@@ -88,41 +88,44 @@ class RecordDialog(QDialog):
 
         # Removed module (ID + name)
         self.old_id_edit = QLineEdit()
-        self.old_id_edit.setPlaceholderText("57679")
+        self.old_id_edit.setPlaceholderText(t("record_old_id_placeholder"))
         form.addRow(lbl("record_old_module_id"), self.old_id_edit)
 
         self.old_name_edit = QLineEdit()
-        self.old_name_edit.setPlaceholderText("Tekerlek, Hub Motor, ...")
+        self.old_name_edit.setPlaceholderText(t("record_old_name_placeholder"))
         form.addRow(lbl("record_old_module_name"), self.old_name_edit)
 
         # Reason
         self.reason_edit = QLineEdit()
-        self.reason_edit.setPlaceholderText("Arıza, aşınma, ...")
+        self.reason_edit.setPlaceholderText(t("record_reason_placeholder"))
         form.addRow(lbl("record_reason"), self.reason_edit)
 
         # Solution
         self.solution_edit = QLineEdit()
-        self.solution_edit.setPlaceholderText("Yeni modül takıldı, tamir edildi, ...")
+        self.solution_edit.setPlaceholderText(t("record_solution_placeholder"))
         form.addRow(lbl("record_solution"), self.solution_edit)
 
         # New module ID (with autocomplete from available inventory)
         new_mod_row = QHBoxLayout()
         self.new_id_edit = QLineEdit()
-        self.new_id_edit.setPlaceholderText("Stoktan seç veya yaz...")
-        inv_ids   = [i["module_id"] for i in self._inventory]
-        inv_names = [f"{i['module_id']} — {i['name']}" for i in self._inventory]
+        self.new_id_edit.setPlaceholderText(t("record_new_module_placeholder"))
+        inv_with_id = [i for i in self._inventory if i.get("module_id")]
+        inv_names = [f"{i['module_id']} — {i['name']}" for i in inv_with_id]
         completer = QCompleter(inv_names, self)
         completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         completer.setFilterMode(Qt.MatchFlag.MatchContains)
         completer.activated.connect(self._on_completer_activated)
         self.new_id_edit.setCompleter(completer)
-        self._completer_inv = self._inventory  # keep ref
+        self._completer_inv = inv_with_id  # keep ref
 
         # Quick-pick combo
         self.new_id_combo = QComboBox()
         self.new_id_combo.addItem("—", "")
-        for i in self._inventory:
-            self.new_id_combo.addItem(f"{i['module_id']}  {i['name']}  (Adet: {i['quantity']})", i["module_id"])
+        for i in inv_with_id:
+            self.new_id_combo.addItem(
+                f"{i['module_id']}  {i['name']}  ({t('record_qty_unit')}: {i['quantity']})",
+                i["module_id"],
+            )
         self.new_id_combo.currentIndexChanged.connect(self._on_combo_pick)
 
         new_mod_row.addWidget(self.new_id_edit, 2)
@@ -140,21 +143,11 @@ class RecordDialog(QDialog):
         self.tech_edit = QLineEdit()
         form.addRow(lbl("record_technician"), self.tech_edit)
 
-        # Duration & cost (same row)
-        dur_cost = QHBoxLayout()
+        # Duration
         self.dur_spin = QSpinBox()
         self.dur_spin.setRange(0, 99999)
-        self.dur_spin.setSuffix(" dk")
-        self.cost_spin = QDoubleSpinBox()
-        self.cost_spin.setRange(0, 9999999)
-        self.cost_spin.setDecimals(2)
-        self.cost_spin.setSuffix(" ₺")
-        lbl_dur  = QLabel(t("record_duration")); lbl_dur.setObjectName("form_label")
-        lbl_cost = QLabel(t("record_cost"));     lbl_cost.setObjectName("form_label")
-        dur_cost.addWidget(lbl_dur); dur_cost.addWidget(self.dur_spin)
-        dur_cost.addSpacing(12)
-        dur_cost.addWidget(lbl_cost); dur_cost.addWidget(self.cost_spin)
-        form.addRow(QLabel(""), dur_cost)
+        self.dur_spin.setSuffix(t("duration_suffix"))
+        form.addRow(lbl("record_duration"), self.dur_spin)
 
         # Status
         self.status_combo = QComboBox()
@@ -166,7 +159,7 @@ class RecordDialog(QDialog):
         # Description
         self.desc_edit = QTextEdit()
         self.desc_edit.setFixedHeight(72)
-        self.desc_edit.setPlaceholderText("Zemin düzensizliğinden dolayı aşırı titreşim...")
+        self.desc_edit.setPlaceholderText(t("record_desc_placeholder"))
         form.addRow(lbl("record_description"), self.desc_edit)
 
         layout.addLayout(form)
@@ -217,7 +210,6 @@ class RecordDialog(QDialog):
                 pass
         self.tech_edit.setText(r.get("technician", "") or "")
         self.dur_spin.setValue(r.get("duration_minutes") or 0)
-        self.cost_spin.setValue(r.get("cost") or 0.0)
         status = r.get("status", "completed")
         for i in range(self.status_combo.count()):
             if self.status_combo.itemData(i) == status:
@@ -229,45 +221,72 @@ class RecordDialog(QDialog):
         robot_id = self.robot_combo.currentData()
         reason   = self.reason_edit.text().strip()
         solution = self.solution_edit.text().strip()
+        rec_date = self.date_edit.date().toString("yyyy-MM-dd")
+        status   = self.status_combo.currentData()
         if not robot_id:
-            QMessageBox.warning(self, t("warning_title"), t("record_robot") + " " + t("field_required"))
+            QMessageBox.warning(
+                self, t("warning_title"),
+                t("field_required_named").format(field=t("record_robot")),
+            )
             return
         if not reason:
-            QMessageBox.warning(self, t("warning_title"), t("record_reason") + " " + t("field_required"))
+            QMessageBox.warning(
+                self, t("warning_title"),
+                t("field_required_named").format(field=t("record_reason")),
+            )
             return
         if not solution:
-            QMessageBox.warning(self, t("warning_title"), t("record_solution") + " " + t("field_required"))
+            QMessageBox.warning(
+                self, t("warning_title"),
+                t("field_required_named").format(field=t("record_solution")),
+            )
+            return
+        if not rec_date:
+            QMessageBox.warning(
+                self, t("warning_title"),
+                t("field_required_named").format(field=t("record_date")),
+            )
+            return
+        if not status:
+            QMessageBox.warning(
+                self, t("warning_title"),
+                t("field_required_named").format(field=t("record_status")),
+            )
             return
 
-        cat_text    = self.cat_combo.currentText() if self.cat_combo.currentData() else ""
-        old_mod_id  = self.old_id_edit.text().strip()
-        old_mod_nm  = self.old_name_edit.text().strip()
-        new_mod_id  = self.new_id_edit.text().strip()
-        rec_date    = self.date_edit.date().toString("yyyy-MM-dd")
-        tech        = self.tech_edit.text().strip()
-        dur         = self.dur_spin.value() or None
-        cost        = self.cost_spin.value() or None
-        status      = self.status_combo.currentData()
-        desc        = self.desc_edit.toPlainText().strip()
+        cat_text   = self.cat_combo.currentText() if self.cat_combo.currentData() else None
+        old_mod_id = self.old_id_edit.text().strip() or None
+        old_mod_nm = self.old_name_edit.text().strip() or None
+        new_mod_id = self.new_id_edit.text().strip() or None
+        tech       = self.tech_edit.text().strip() or None
+        dur        = self.dur_spin.value() or None
+        desc       = self.desc_edit.toPlainText().strip() or None
 
         try:
             if self.record:
                 db.update_record(
                     self.record["id"], robot_id, cat_text, old_mod_id, old_mod_nm,
-                    reason, solution, new_mod_id, rec_date, tech, dur, cost, desc, status,
+                    reason, solution, new_mod_id, rec_date, tech, dur, desc, status,
                 )
             else:
                 db.add_record(
                     robot_id, cat_text, old_mod_id, old_mod_nm,
-                    reason, solution, new_mod_id, rec_date, tech, dur, cost, desc, status,
+                    reason, solution, new_mod_id, rec_date, tech, dur, desc, status,
                 )
             self.accept()
+        except db.StockError as e:
+            QMessageBox.warning(
+                self, t("warning_title"),
+                t(e.key).format(module_id=e.module_id),
+            )
         except Exception as e:
             QMessageBox.critical(self, t("error_title"), str(e))
 
 
 class RecordsPage(QWidget):
     """Maintenance / change records page."""
+
+    records_changed = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -281,9 +300,9 @@ class RecordsPage(QWidget):
 
         # ── Header ─────────────────────────────────────────────
         hdr = QHBoxLayout()
-        title = QLabel(t("records_title"))
-        title.setObjectName("page_title")
-        hdr.addWidget(title)
+        self._title_lbl = QLabel(t("records_title"))
+        self._title_lbl.setObjectName("page_title")
+        hdr.addWidget(self._title_lbl)
         hdr.addStretch()
 
         # Robot filter
@@ -293,7 +312,8 @@ class RecordsPage(QWidget):
         for r in db.get_all_robots():
             self.robot_filter.addItem(r["name"], r["id"])
         self.robot_filter.currentIndexChanged.connect(self._apply_filter)
-        hdr.addWidget(QLabel(t("record_robot") + ":"))
+        self._robot_filter_lbl = QLabel(t("record_robot") + ":")
+        hdr.addWidget(self._robot_filter_lbl)
         hdr.addWidget(self.robot_filter)
 
         self.search_edit = QLineEdit()
@@ -302,9 +322,9 @@ class RecordsPage(QWidget):
         self.search_edit.textChanged.connect(self._search)
         hdr.addWidget(self.search_edit)
 
-        btn_add = QPushButton(f"＋  {t('record_add')}")
-        btn_add.clicked.connect(self._add)
-        hdr.addWidget(btn_add)
+        self._btn_add = QPushButton(f"＋  {t('record_add')}")
+        self._btn_add.clicked.connect(self._add)
+        hdr.addWidget(self._btn_add)
 
         layout.addLayout(hdr)
 
@@ -319,19 +339,29 @@ class RecordsPage(QWidget):
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
-        cols = [
-            t("record_date"), t("record_robot"), t("record_module_cat"),
-            t("record_old_module_id"), t("record_old_module_name"),
-            t("record_reason"), t("record_solution"), t("record_new_module_id"),
-            t("record_technician"), t("record_status"), "Actions",
-        ]
-        self.table.setColumnCount(len(cols))
-        self.table.setHorizontalHeaderLabels(cols)
+        self.table.setColumnCount(11)
+        self._set_headers()
         hdr_v = self.table.horizontalHeader()
         hdr_v.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         hdr_v.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         hdr_v.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
+        hdr_v.setSectionResizeMode(10, QHeaderView.ResizeMode.Fixed)
         layout.addWidget(self.table)
+
+    def _set_headers(self):
+        self.table.setHorizontalHeaderLabels([
+            t("record_date"), t("record_robot"), t("record_module_cat"),
+            t("record_old_module_id"), t("record_old_module_name"),
+            t("record_reason"), t("record_solution"), t("record_new_module_id"),
+            t("record_technician"), t("record_status"), t("actions"),
+        ])
+
+    def retranslate(self):
+        self._title_lbl.setText(t("records_title"))
+        self._robot_filter_lbl.setText(t("record_robot") + ":")
+        self.search_edit.setPlaceholderText(t("search_placeholder"))
+        self._btn_add.setText(f"＋  {t('record_add')}")
+        self._set_headers()
 
     def refresh(self):
         # Refresh robot filter list
@@ -363,6 +393,7 @@ class RecordsPage(QWidget):
     def _populate(self, records: list[dict]):
         self.table.setRowCount(0)
         self.count_lbl.setText(f"{t('total')}: {len(records)}")
+        max_w = 0
         for rec in records:
             row = self.table.rowCount()
             self.table.insertRow(row)
@@ -397,33 +428,44 @@ class RecordsPage(QWidget):
             # Action buttons
             aw = QWidget()
             al = QHBoxLayout(aw)
-            al.setContentsMargins(4, 2, 4, 2)
-            al.setSpacing(4)
+            al.setContentsMargins(6, 4, 6, 4)
+            al.setSpacing(6)
 
             btn_e = QPushButton(t("btn_edit"))
             btn_e.setObjectName("btn_secondary")
-            btn_e.setFixedHeight(26)
+            btn_e.setProperty("table_action", "true")
+            btn_e.setFixedHeight(28)
+            btn_e.setMinimumWidth(btn_e.fontMetrics().horizontalAdvance(btn_e.text()) + 24)
             btn_e.clicked.connect(lambda _, r=rec: self._edit(r))
 
             btn_d = QPushButton(t("btn_delete"))
             btn_d.setObjectName("btn_danger")
-            btn_d.setFixedHeight(26)
+            btn_d.setProperty("table_action", "true")
+            btn_d.setFixedHeight(28)
+            btn_d.setMinimumWidth(btn_d.fontMetrics().horizontalAdvance(btn_d.text()) + 24)
             btn_d.clicked.connect(lambda _, r=rec: self._delete(r))
 
             al.addWidget(btn_e)
             al.addWidget(btn_d)
+            aw.adjustSize()
             self.table.setCellWidget(row, len(values), aw)
-            self.table.setRowHeight(row, 44)
+            self.table.setRowHeight(row, 46)
+            max_w = max(max_w, aw.sizeHint().width())
+
+        header_w = self.table.horizontalHeader().fontMetrics().horizontalAdvance(t("actions")) + 28
+        self.table.setColumnWidth(10, max(header_w, max_w + 8, 150))
 
     def _add(self):
         dlg = RecordDialog(self)
         if dlg.exec():
             self.refresh()
+            self.records_changed.emit()
 
     def _edit(self, rec: dict):
         dlg = RecordDialog(self, rec)
         if dlg.exec():
             self.refresh()
+            self.records_changed.emit()
 
     def _delete(self, rec: dict):
         reply = QMessageBox.question(
@@ -431,5 +473,9 @@ class RecordsPage(QWidget):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
-            db.delete_record(rec["id"])
-            self.refresh()
+            try:
+                db.delete_record(rec["id"])
+                self.refresh()
+                self.records_changed.emit()
+            except Exception as e:
+                QMessageBox.critical(self, t("error_title"), str(e))

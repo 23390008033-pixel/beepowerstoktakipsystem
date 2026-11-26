@@ -52,15 +52,15 @@ class RobotDialog(QDialog):
             return l
 
         self.name_edit = QLineEdit()
-        self.name_edit.setPlaceholderText("B1, R2, ...")
+        self.name_edit.setPlaceholderText(t("robot_name_placeholder"))
         form.addRow(lbl("robot_name") , self.name_edit)
 
         self.model_edit = QLineEdit()
-        self.model_edit.setPlaceholderText("BeeBot v2, ...")
+        self.model_edit.setPlaceholderText(t("robot_model_placeholder"))
         form.addRow(lbl("robot_model"), self.model_edit)
 
         self.serial_edit = QLineEdit()
-        self.serial_edit.setPlaceholderText("SN-001")
+        self.serial_edit.setPlaceholderText(t("robot_serial_placeholder"))
         form.addRow(lbl("robot_serial"), self.serial_edit)
 
         self.desc_edit = QTextEdit()
@@ -90,11 +90,15 @@ class RobotDialog(QDialog):
     def _save(self):
         name = self.name_edit.text().strip()
         if not name:
-            QMessageBox.warning(self, t("warning_title"), t("field_required"))
+            QMessageBox.warning(
+                self,
+                t("warning_title"),
+                t("field_required_named").format(field=t("robot_name")),
+            )
             return
-        model   = self.model_edit.text().strip()
-        serial  = self.serial_edit.text().strip()
-        desc    = self.desc_edit.toPlainText().strip()
+        model  = self.model_edit.text().strip() or None
+        serial = self.serial_edit.text().strip() or None
+        desc   = self.desc_edit.toPlainText().strip() or None
 
         try:
             if self.robot:
@@ -132,11 +136,9 @@ class RobotsPage(QWidget):
         # ── Header ──────────────────────────────────────────────
         hdr = QHBoxLayout()
         title_col = QVBoxLayout()
-        title = QLabel(t("robots_title"))
-        title.setObjectName("page_title")
-        sub = QLabel(t("robot_description"))
-        sub.setObjectName("page_subtitle")
-        title_col.addWidget(title)
+        self._title_lbl = QLabel(t("robots_title"))
+        self._title_lbl.setObjectName("page_title")
+        title_col.addWidget(self._title_lbl)
         hdr.addLayout(title_col)
         hdr.addStretch()
 
@@ -146,9 +148,9 @@ class RobotsPage(QWidget):
         self.search_edit.textChanged.connect(self._filter)
         hdr.addWidget(self.search_edit)
 
-        btn_add = QPushButton(f"＋  {t('robot_add')}")
-        btn_add.clicked.connect(self._add)
-        hdr.addWidget(btn_add)
+        self._btn_add = QPushButton(f"＋  {t('robot_add')}")
+        self._btn_add.clicked.connect(self._add)
+        hdr.addWidget(self._btn_add)
 
         layout.addLayout(hdr)
 
@@ -160,19 +162,28 @@ class RobotsPage(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
         self.table.setColumnCount(6)
-        self.table.setHorizontalHeaderLabels([
-            t("robot_name"), t("robot_model"), t("robot_serial"),
-            t("robot_description"), t("robot_created"), "Actions",
-        ])
+        self._set_headers()
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
         layout.addWidget(self.table)
 
         self._all_robots = []
+
+    def _set_headers(self):
+        self.table.setHorizontalHeaderLabels([
+            t("robot_name"), t("robot_model"), t("robot_serial"),
+            t("robot_description"), t("robot_created"), t("actions"),
+        ])
+
+    def retranslate(self):
+        self._title_lbl.setText(t("robots_title"))
+        self.search_edit.setPlaceholderText(t("search_placeholder"))
+        self._btn_add.setText(f"＋  {t('robot_add')}")
+        self._set_headers()
 
     def refresh(self):
         self._all_robots = db.get_all_robots()
@@ -188,6 +199,7 @@ class RobotsPage(QWidget):
 
     def _populate(self, robots: list[dict]):
         self.table.setRowCount(0)
+        max_w = 0
         for robot in robots:
             row = self.table.rowCount()
             self.table.insertRow(row)
@@ -200,23 +212,32 @@ class RobotsPage(QWidget):
             # Action buttons
             action_widget = QWidget()
             action_layout = QHBoxLayout(action_widget)
-            action_layout.setContentsMargins(4, 2, 4, 2)
+            action_layout.setContentsMargins(6, 4, 6, 4)
             action_layout.setSpacing(6)
 
             btn_edit = QPushButton(t("btn_edit"))
             btn_edit.setObjectName("btn_secondary")
-            btn_edit.setFixedHeight(26)
+            btn_edit.setProperty("table_action", "true")
+            btn_edit.setFixedHeight(28)
+            btn_edit.setMinimumWidth(btn_edit.fontMetrics().horizontalAdvance(btn_edit.text()) + 24)
             btn_edit.clicked.connect(lambda _, r=robot: self._edit(r))
 
             btn_del = QPushButton(t("btn_delete"))
             btn_del.setObjectName("btn_danger")
-            btn_del.setFixedHeight(26)
+            btn_del.setProperty("table_action", "true")
+            btn_del.setFixedHeight(28)
+            btn_del.setMinimumWidth(btn_del.fontMetrics().horizontalAdvance(btn_del.text()) + 24)
             btn_del.clicked.connect(lambda _, r=robot: self._delete(r))
 
             action_layout.addWidget(btn_edit)
             action_layout.addWidget(btn_del)
+            action_widget.adjustSize()
             self.table.setCellWidget(row, 5, action_widget)
-            self.table.setRowHeight(row, 44)
+            self.table.setRowHeight(row, 46)
+            max_w = max(max_w, action_widget.sizeHint().width())
+
+        header_w = self.table.horizontalHeader().fontMetrics().horizontalAdvance(t("actions")) + 28
+        self.table.setColumnWidth(5, max(header_w, max_w + 8, 150))
 
     def _add(self):
         dlg = RobotDialog(self)
@@ -234,5 +255,8 @@ class RobotsPage(QWidget):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
-            db.delete_robot(robot["id"])
-            self.refresh()
+            try:
+                db.delete_robot(robot["id"])
+                self.refresh()
+            except Exception as e:
+                QMessageBox.critical(self, t("error_title"), str(e))

@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import (
     QDialog, QFormLayout, QTextEdit, QMessageBox, QComboBox,
     QSpinBox, QDoubleSpinBox, QTabWidget, QFrame, QMenu,
 )
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QAction
 
 
@@ -68,11 +68,11 @@ class InventoryDialog(QDialog):
             return l
 
         self.mod_id_edit = QLineEdit()
-        self.mod_id_edit.setPlaceholderText("57681")
+        self.mod_id_edit.setPlaceholderText(t("inv_module_id_placeholder"))
         form.addRow(lbl("inv_module_id"), self.mod_id_edit)
 
         self.name_edit = QLineEdit()
-        self.name_edit.setPlaceholderText("Hub Motor, Tekerlek, ...")
+        self.name_edit.setPlaceholderText(t("inv_name_placeholder"))
         form.addRow(lbl("inv_name"), self.name_edit)
 
         self.cat_combo = QComboBox()
@@ -100,10 +100,6 @@ class InventoryDialog(QDialog):
         self.cost_spin.setSuffix(" ₺")
         form.addRow(lbl("inv_cost"), self.cost_spin)
 
-        self.location_edit = QLineEdit()
-        self.location_edit.setPlaceholderText("Raf A-3, ...")
-        form.addRow(lbl("inv_location"), self.location_edit)
-
         self.desc_edit = QTextEdit()
         self.desc_edit.setFixedHeight(72)
         form.addRow(lbl("inv_description"), self.desc_edit)
@@ -122,7 +118,7 @@ class InventoryDialog(QDialog):
         layout.addLayout(btn_row)
 
     def _populate(self, item: dict):
-        self.mod_id_edit.setText(item.get("module_id", ""))
+        self.mod_id_edit.setText(item.get("module_id") or "")
         self.name_edit.setText(item.get("name", ""))
         # category
         cat_id = item.get("category_id")
@@ -138,30 +134,39 @@ class InventoryDialog(QDialog):
                 break
         self.supplier_edit.setText(item.get("supplier", "") or "")
         self.cost_spin.setValue(item.get("unit_cost") or 0.0)
-        self.location_edit.setText(item.get("location", "") or "")
         self.desc_edit.setPlainText(item.get("description", "") or "")
 
     def _save(self):
-        mod_id = self.mod_id_edit.text().strip()
+        mod_id = self.mod_id_edit.text().strip() or None
         name   = self.name_edit.text().strip()
-        if not mod_id or not name:
-            QMessageBox.warning(self, t("warning_title"), t("field_required"))
+        if not name:
+            QMessageBox.warning(
+                self,
+                t("warning_title"),
+                t("field_required_named").format(field=t("inv_name")),
+            )
             return
         cat_id   = self.cat_combo.currentData()
         qty      = self.qty_spin.value()
         status   = self.status_combo.currentData()
-        supplier = self.supplier_edit.text().strip()
+        if not status:
+            QMessageBox.warning(
+                self,
+                t("warning_title"),
+                t("field_required_named").format(field=t("inv_status")),
+            )
+            return
+        supplier = self.supplier_edit.text().strip() or None
         cost     = self.cost_spin.value() or None
-        location = self.location_edit.text().strip()
-        desc     = self.desc_edit.toPlainText().strip()
+        desc     = self.desc_edit.toPlainText().strip() or None
         try:
             if self.item:
                 db.update_inventory(
                     self.item["id"], mod_id, name, cat_id, qty, status,
-                    desc, supplier, cost, location,
+                    desc, supplier, cost,
                 )
             else:
-                db.add_inventory(mod_id, name, cat_id, qty, status, desc, supplier, cost, location)
+                db.add_inventory(mod_id, name, cat_id, qty, status, desc, supplier, cost)
             self.accept()
         except Exception as e:
             QMessageBox.critical(self, t("error_title"), str(e))
@@ -176,7 +181,6 @@ class InventoryTable(QTableWidget):
         ("inv_category",  "category_name"),
         ("inv_quantity",  "quantity"),
         ("inv_status",    "status"),
-        ("inv_location",  "location"),
         ("inv_supplier",  "supplier"),
     ]
 
@@ -193,10 +197,10 @@ class InventoryTable(QTableWidget):
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        hdr.setSectionResizeMode(len(self.COLUMNS), QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(len(self.COLUMNS), QHeaderView.ResizeMode.Fixed)
 
     def _set_headers(self):
-        headers = [t(c[0]) for c in self.COLUMNS] + ["Actions"]
+        headers = [t(c[0]) for c in self.COLUMNS] + [t("actions")]
         self.setHorizontalHeaderLabels(headers)
 
     def retranslate(self):
@@ -204,6 +208,7 @@ class InventoryTable(QTableWidget):
 
     def populate(self, items: list[dict], edit_cb, delete_cb, move_cb):
         self.setRowCount(0)
+        max_w = 0
         for item in items:
             row = self.rowCount()
             self.insertRow(row)
@@ -220,35 +225,47 @@ class InventoryTable(QTableWidget):
             # Actions
             aw = QWidget()
             al = QHBoxLayout(aw)
-            al.setContentsMargins(4, 2, 4, 2)
-            al.setSpacing(4)
+            al.setContentsMargins(6, 4, 6, 4)
+            al.setSpacing(6)
 
             btn_e = QPushButton(t("btn_edit"))
             btn_e.setObjectName("btn_secondary")
-            btn_e.setFixedHeight(26)
+            btn_e.setProperty("table_action", "true")
+            btn_e.setFixedHeight(28)
+            btn_e.setMinimumWidth(btn_e.fontMetrics().horizontalAdvance(btn_e.text()) + 24)
             btn_e.clicked.connect(lambda _, i=item: edit_cb(i))
 
             btn_m = QPushButton("⇄")
             btn_m.setObjectName("btn_warning")
-            btn_m.setFixedHeight(26)
-            btn_m.setFixedWidth(30)
-            btn_m.setToolTip(t("filter"))
+            btn_m.setProperty("table_action", "true")
+            btn_m.setFixedHeight(28)
+            btn_m.setFixedWidth(34)
+            btn_m.setToolTip(t("inv_change_status"))
             btn_m.clicked.connect(lambda _, i=item: move_cb(btn_m, i))
 
             btn_d = QPushButton(t("btn_delete"))
             btn_d.setObjectName("btn_danger")
-            btn_d.setFixedHeight(26)
+            btn_d.setProperty("table_action", "true")
+            btn_d.setFixedHeight(28)
+            btn_d.setMinimumWidth(btn_d.fontMetrics().horizontalAdvance(btn_d.text()) + 24)
             btn_d.clicked.connect(lambda _, i=item: delete_cb(i))
 
             al.addWidget(btn_e)
             al.addWidget(btn_m)
             al.addWidget(btn_d)
+            aw.adjustSize()
             self.setCellWidget(row, len(self.COLUMNS), aw)
-            self.setRowHeight(row, 44)
+            self.setRowHeight(row, 46)
+            max_w = max(max_w, aw.sizeHint().width())
+
+        header_w = self.horizontalHeader().fontMetrics().horizontalAdvance(t("actions")) + 28
+        self.setColumnWidth(len(self.COLUMNS), max(header_w, max_w + 8, 190))
 
 
 class InventoryPage(QWidget):
     """Inventory management page with status tabs."""
+
+    inventory_changed = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -262,9 +279,9 @@ class InventoryPage(QWidget):
 
         # ── Header ─────────────────────────────────────────────
         hdr = QHBoxLayout()
-        title = QLabel(t("inv_title"))
-        title.setObjectName("page_title")
-        hdr.addWidget(title)
+        self._title_lbl = QLabel(t("inv_title"))
+        self._title_lbl.setObjectName("page_title")
+        hdr.addWidget(self._title_lbl)
         hdr.addStretch()
 
         self.search_edit = QLineEdit()
@@ -273,9 +290,9 @@ class InventoryPage(QWidget):
         self.search_edit.textChanged.connect(self._search)
         hdr.addWidget(self.search_edit)
 
-        btn_add = QPushButton(f"＋  {t('inv_add')}")
-        btn_add.clicked.connect(self._add)
-        hdr.addWidget(btn_add)
+        self._btn_add = QPushButton(f"＋  {t('inv_add')}")
+        self._btn_add.clicked.connect(self._add)
+        hdr.addWidget(self._btn_add)
 
         layout.addLayout(hdr)
 
@@ -311,6 +328,17 @@ class InventoryPage(QWidget):
 
         layout.addWidget(self.tabs)
 
+    def retranslate(self):
+        self._title_lbl.setText(t("inv_title"))
+        self.search_edit.setPlaceholderText(t("search_placeholder"))
+        self._btn_add.setText(f"＋  {t('inv_add')}")
+        self.tabs.setTabText(0, t("inv_all"))
+        self.tabs.setTabText(1, t("inv_available"))
+        self.tabs.setTabText(2, t("inv_faulty"))
+        self.tabs.setTabText(3, t("inv_unusable"))
+        for tbl in (self.tbl_all, self.tbl_available, self.tbl_faulty, self.tbl_unusable):
+            tbl.retranslate()
+
     def refresh(self):
         all_items       = db.get_all_inventory()
         available_items = db.get_all_inventory("available")
@@ -342,11 +370,13 @@ class InventoryPage(QWidget):
         dlg = InventoryDialog(self)
         if dlg.exec():
             self.refresh()
+            self.inventory_changed.emit()
 
     def _edit(self, item: dict):
         dlg = InventoryDialog(self, item)
         if dlg.exec():
             self.refresh()
+            self.inventory_changed.emit()
 
     def _delete(self, item: dict):
         reply = QMessageBox.question(
@@ -354,8 +384,12 @@ class InventoryPage(QWidget):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
-            db.delete_inventory(item["id"])
-            self.refresh()
+            try:
+                db.delete_inventory(item["id"])
+                self.refresh()
+                self.inventory_changed.emit()
+            except Exception as e:
+                QMessageBox.critical(self, t("error_title"), str(e))
 
     def _move_menu(self, button, item: dict):
         menu = QMenu(self)
@@ -385,5 +419,9 @@ class InventoryPage(QWidget):
         menu.exec(button.mapToGlobal(button.rect().bottomLeft()))
 
     def _move(self, item: dict, new_status: str):
-        db.update_inventory_status(item["module_id"], new_status)
-        self.refresh()
+        try:
+            db.update_inventory_status(item["id"], new_status)
+            self.refresh()
+            self.inventory_changed.emit()
+        except Exception as e:
+            QMessageBox.critical(self, t("error_title"), str(e))
